@@ -145,7 +145,9 @@ function serve(state, question, primaryDone, queue, used = state.used) {
     pictureHint: "",
     pictureRedo: false,
     showSolution: false,
+    manualNext: false,
     hintText: "",
+    status: null,
   };
 }
 
@@ -201,6 +203,17 @@ function applyCorrect(state, now) {
   };
 }
 
+function revealCorrect(state, now) {
+  return {
+    ...applyCorrect(state, now),
+    phase: "reveal",
+    showSolution: false,
+    manualNext: state.question.type !== "paint",
+    hintText: "",
+    input: state.question.answer,
+  };
+}
+
 function timesWord(n) {
   const n10 = n % 10;
   const n100 = n % 100;
@@ -249,7 +262,7 @@ function markWrong(state, value, now) {
     phase: "flash",
     attempted: true,
     tried: value ? [...state.tried, value] : state.tried,
-    status: null,
+    status: { kind: "bad", text: "Попробуй ещё раз" },
     stats: {
       ...state.stats,
       wrong: state.stats.wrong + 1,
@@ -440,6 +453,7 @@ export function reduceSession(state, action, topic, ops) {
   }
   if (action.type === "explain") {
     if (!state.question?.solution || state.phase === "done") return state;
+    if (action.close) return { ...state, showSolution: false };
     return { ...state, showSolution: true, hintText: "" };
   }
   if (action.type === "hint") {
@@ -497,18 +511,18 @@ export function reduceSession(state, action, topic, ops) {
   if (action.type === "commit") {
     if (state.phase !== "answer") return state;
     if (state.question.type === "number" && state.question.check) {
-      if (state.input === expectedDigits(state.question)) return advance(applyCorrect(state, now), topic, ops);
+      if (state.input === expectedDigits(state.question)) return revealCorrect(state, now);
       return markWrong(state, state.input, now);
     }
     if (state.question.type !== "commit") return state;
-    if (state.input === state.question.answer) return advance(applyCorrect(state, now), topic, ops);
+    if (state.input === state.question.answer) return revealCorrect(state, now);
     return markWrong(state, state.input, now);
   }
   if (action.type === "build-check") {
     if (state.phase !== "answer" || state.question.type !== "build") return state;
     const { total, blue, orange } = state.question.scene;
     const ok = action.blue >= 1 && action.orange >= 1 && action.blue + action.orange === total && (action.blue !== blue || action.orange !== orange);
-    if (ok) return advance(applyCorrect(state, now), topic, ops);
+    if (ok) return revealCorrect(state, now);
     return markWrong(state, `${action.blue}+${action.orange}`, now);
   }
   if (action.type === "select-check") {
@@ -521,13 +535,13 @@ export function reduceSession(state, action, topic, ops) {
     const ordered = scene.kind === "sort" || scene.kind === "ops" || scene.kind === "dict";
     const sequence = (action.ids || []).join("|") === state.question.answer;
     const exact = raw.slice().sort().join("|") === state.question.answer.split("|").filter(Boolean).sort().join("|");
-    if (share || frame || (ordered ? sequence : exact)) return advance(applyCorrect(state, now), topic, ops);
+    if (share || frame || (ordered ? sequence : exact)) return revealCorrect(state, now);
     return markWrong(state, raw.join("|"), now);
   }
   if (action.type === "paint-check") {
     if (state.phase !== "answer" || state.question.type !== "paint") return state;
     const got = [...action.cells].map((cell) => cell.join(":")).sort().join("|");
-    if (got === state.question.answer) return advance(applyCorrect({ ...state, badPaint: [] }, now), topic, ops);
+    if (got === state.question.answer) return revealCorrect({ ...state, badPaint: [] }, now);
     const needed = new Set((state.question.answer || "").split("|").filter(Boolean));
     const extras = action.cells.filter((cell) => !needed.has(cell.join(":")));
     return markWrong({ ...state, badPaint: extras }, got, now);

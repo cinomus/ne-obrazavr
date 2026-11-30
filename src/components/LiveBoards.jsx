@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Scene } from "./Scene";
 
 function Cube({ color = "#f0b14a", pale = "#ffe3a3", dark = "#c4840a" }) {
@@ -347,7 +348,7 @@ export function CommitTask({ question, state, dispatch }) {
   return (
     <div className="commit-task">
       {question.scene?.kind === "bars" ? <Scene scene={question.scene} /> : null}
-      {question.scene?.kind === "mass" || question.scene?.kind === "cubes-add" || question.scene?.kind === "cubes-sub" ? null : <p className="prompt">{question.prompt}</p>}
+      {question.scene?.kind === "mass" || question.scene?.kind === "cubes-add" || question.scene?.kind === "cubes-sub" ? null : <p className={`prompt${question.prompt?.startsWith("Найдите значение выражения") ? " expression-prompt" : ""}`}>{question.prompt}</p>}
       {question.formula ? (
         <p className="formula">
           {question.formula.slice(0, question.formula.indexOf("?"))}
@@ -590,11 +591,13 @@ function Drawing({ scene }) {
   if (scene.kind === "rect") {
     const w = 180;
     const h = scene.w === scene.h ? 140 : 100;
+    const rightLabel = scene.hideH ? "?" : `${scene.h} ${scene.unit || "см"}`;
+    const svgWidth = 30 + w + 8 + 16 + rightLabel.length * 12;
     return (
-      <svg className="measure-draw" viewBox="0 0 240 180" role="img" aria-label="прямоугольник">
+      <svg className="measure-draw" viewBox={`0 0 ${svgWidth} 180`} role="img" aria-label="прямоугольник">
         <rect x="30" y="30" width={w} height={h} fill="#d9eef8" stroke="#1c2b24" strokeWidth="4" />
         <text x={30 + w / 2} y="22" textAnchor="middle" fontSize="16" fontWeight="700">{scene.hideW ? "?" : `${scene.w} ${scene.unit || "см"}`}</text>
-        <text x={30 + w + 8} y={30 + h / 2} fontSize="16" fontWeight="700">{scene.hideH ? "?" : `${scene.h} ${scene.unit || "см"}`}</text>
+        <text x={30 + w + 8} y={30 + h / 2} fontSize="16" fontWeight="700">{rightLabel}</text>
       </svg>
     );
   }
@@ -751,7 +754,7 @@ function NumberStrip({ parts, top, aria, topSolved = false }) {
   const sum = parts.reduce((total, part) => total + part.value, 0) || 1;
   const x0 = 28;
   const inner = 400;
-  const min = 84;
+  const min = Math.min(84, inner / parts.length);
   const spare = Math.max(0, inner - parts.length * min);
   const widths = parts.map((part) => min + spare * (part.value / sum));
   const y = 62;
@@ -765,29 +768,30 @@ function NumberStrip({ parts, top, aria, topSolved = false }) {
     return box;
   });
   return (
-    <svg className="scheme-draw" viewBox={`0 0 ${end + x0} 156`} role="img" aria-label={aria}>
+    <svg className="scheme-draw" viewBox={`0 0 ${end + x0} 140`} role="img" aria-label={aria}>
       <path d={brace(x0, end, 32, 46)} className="scheme-brace" />
       <text x={(x0 + end) / 2} y="20" textAnchor="middle" className={`scheme-label ${topSolved ? "is-solved" : ""}`}>{top}</text>
       {placed.map((part, index) => (
         <g key={index}>
           <rect x={part.x} y={y} width={part.w} height={height} className={`scheme-frame is-bar ${part.tone || ""}`} style={{ "--i": index }} />
-          <path d={brace(part.x + 6, part.x + part.w - 6, y + height + 18, y + height + 6)} className="scheme-brace" />
-          <text x={part.x + part.w / 2} y={y + height + 42} textAnchor="middle" className={`scheme-label ${part.solved ? "is-solved" : ""}`}>{part.label}</text>
+          <text x={part.x + part.w / 2} y={y + height + 30} textAnchor="middle" className={`scheme-label ${part.solved ? "is-solved" : ""}`}>{part.label}</text>
         </g>
       ))}
     </svg>
   );
 }
 
-export function StorySchemeButton({ scene, solved = false }) {
+export function StorySchemeButton({ scene, solved = false, toolDock = null }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [scene]);
   useEffect(() => {
     if (solved) setOpen(true);
   }, [solved, scene.a, scene.b, scene.result]);
   const answer = solved ? String(scene.result ?? "") : "";
+  const button = <button type="button" className="btn secondary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>Схема</button>;
   return (
     <>
-      <button type="button" className="btn secondary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>Схема</button>
+      {toolDock ? createPortal(button, toolDock) : button}
       {open ? <StoryScheme scene={scene} solved={answer} /> : null}
     </>
   );
@@ -1239,90 +1243,7 @@ function StoryGlyph({ kind }) {
 }
 
 export function SceneArt({ kind }) {
-  const ink = { fill: "none", stroke: "#1c2b24", strokeWidth: 3, strokeLinejoin: "round", strokeLinecap: "round" };
-  const scenes = {
-    fish: (
-      <>
-        <ellipse cx="150" cy="118" rx="78" ry="18" fill="#e7d3b0" />
-        <path d="M78 108c0-48 32-78 72-78s72 30 72 78v8H78z" fill="#d7f3ff" stroke="#1c2b24" strokeWidth="4" />
-        <path d="M86 96c18 16 90 16 112 0" fill="#8fd4f2" opacity="0.85" />
-        <ellipse cx="132" cy="78" rx="22" ry="12" fill="#f0b14a" stroke="#1c2b24" strokeWidth="3" />
-        <path d="M110 78l-14-10v20z" fill="#e07a1f" stroke="#1c2b24" strokeWidth="3" />
-        <circle cx="144" cy="74" r="2" fill="#1c2b24" />
-        <circle cx="168" cy="52" r="3" fill="#fff" stroke="#1b7c8c" />
-        <circle cx="184" cy="64" r="2" fill="#fff" stroke="#1b7c8c" />
-      </>
-    ),
-    berry: (
-      <>
-        <ellipse cx="92" cy="132" rx="58" ry="16" fill="#c4922e" />
-        <ellipse cx="210" cy="132" rx="58" ry="16" fill="#a87420" />
-        <path d="M70 118c10-28 28-36 36-18 8-20 30-16 28 10" fill="#3c9a48" stroke="#1c2b24" strokeWidth="3" />
-        <path d="M188 116c12-30 32-34 38-14 10-18 28-12 24 12" fill="#2f8a40" stroke="#1c2b24" strokeWidth="3" />
-        <circle cx="86" cy="102" r="6" fill="#e23b32" stroke="#1c2b24" strokeWidth="2" />
-        <circle cx="108" cy="96" r="6" fill="#e23b32" stroke="#1c2b24" strokeWidth="2" />
-        <circle cx="98" cy="112" r="5" fill="#d23b32" stroke="#1c2b24" strokeWidth="2" />
-        <circle cx="206" cy="104" r="6" fill="#e23b32" stroke="#1c2b24" strokeWidth="2" />
-        <circle cx="226" cy="98" r="5" fill="#e23b32" stroke="#1c2b24" strokeWidth="2" />
-      </>
-    ),
-    book: (
-      <>
-        <path d="M40 150h220v12H40z" fill="#8a5a2b" stroke="#1c2b24" strokeWidth="3" />
-        <rect x="58" y="78" width="22" height="72" fill="#e23b32" stroke="#1c2b24" strokeWidth="3" />
-        <rect x="84" y="64" width="18" height="86" fill="#1b7c8c" stroke="#1c2b24" strokeWidth="3" />
-        <rect x="106" y="86" width="26" height="64" fill="#f0b14a" stroke="#1c2b24" strokeWidth="3" />
-        <rect x="136" y="70" width="20" height="80" fill="#3c9a48" stroke="#1c2b24" strokeWidth="3" />
-        <rect x="160" y="90" width="24" height="60" fill="#7b4bb7" stroke="#1c2b24" strokeWidth="3" />
-        <rect x="188" y="76" width="18" height="74" fill="#e07a1f" stroke="#1c2b24" strokeWidth="3" />
-      </>
-    ),
-    pear: (
-      <>
-        <path d="M70 150c10-28 140-28 156 0" fill="#c4922e" stroke="#1c2b24" strokeWidth="3" />
-        <path d="M78 118h140c6 20 4 36-8 46H90c-12-8-16-24-12-46z" fill="#e7c36a" stroke="#1c2b24" strokeWidth="3" />
-        <ellipse cx="118" cy="78" rx="16" ry="20" fill="#c6e27a" stroke="#1c2b24" strokeWidth="3" />
-        <ellipse cx="150" cy="70" rx="16" ry="22" fill="#d4ee86" stroke="#1c2b24" strokeWidth="3" />
-        <ellipse cx="178" cy="82" rx="15" ry="18" fill="#b6d46a" stroke="#1c2b24" strokeWidth="3" />
-      </>
-    ),
-    flower: (
-      <>
-        <path d="M128 150h44l8-36h-60z" fill="#7eb6e0" stroke="#1c2b24" strokeWidth="3" />
-        <path d="M118 114h64" {...ink} />
-        <circle cx="110" cy="78" r="16" fill="#f3a6c8" stroke="#1c2b24" strokeWidth="3" />
-        <circle cx="150" cy="62" r="18" fill="#e23b32" stroke="#1c2b24" strokeWidth="3" />
-        <circle cx="190" cy="80" r="16" fill="#f6c14b" stroke="#1c2b24" strokeWidth="3" />
-        <circle cx="150" cy="96" r="14" fill="#f28b82" stroke="#1c2b24" strokeWidth="3" />
-      </>
-    ),
-    bus: (
-      <>
-        <rect x="36" y="78" width="230" height="62" rx="12" fill="#f0b14a" stroke="#1c2b24" strokeWidth="3" />
-        <rect x="52" y="90" width="36" height="24" fill="#d7f3ff" stroke="#1c2b24" strokeWidth="3" />
-        <rect x="98" y="90" width="36" height="24" fill="#d7f3ff" stroke="#1c2b24" strokeWidth="3" />
-        <rect x="144" y="90" width="36" height="24" fill="#d7f3ff" stroke="#1c2b24" strokeWidth="3" />
-        <circle cx="84" cy="146" r="12" fill="#1c2b24" />
-        <circle cx="210" cy="146" r="12" fill="#1c2b24" />
-      </>
-    ),
-    apple: (
-      <>
-        <path d="M70 150c8-24 150-24 160 0" fill="#c4922e" stroke="#1c2b24" strokeWidth="3" />
-        <path d="M86 120h128c8 18 4 36-10 44H98c-14-8-18-26-12-44z" fill="#e7c36a" stroke="#1c2b24" strokeWidth="3" />
-        <circle cx="124" cy="78" r="18" fill="#e23b32" stroke="#1c2b24" strokeWidth="3" />
-        <circle cx="160" cy="68" r="18" fill="#d23b32" stroke="#1c2b24" strokeWidth="3" />
-        <circle cx="188" cy="84" r="16" fill="#e15b49" stroke="#1c2b24" strokeWidth="3" />
-        <path d="M160 50c2-8 10-10 14-8" {...ink} />
-      </>
-    ),
-  };
-  return (
-    <svg className="scene-art" viewBox="0 0 300 180" role="img" aria-label="Рисунок к задаче">
-      <rect x="8" y="8" width="284" height="164" rx="24" fill="#f4fafc" stroke="#d5e3ea" />
-      {scenes[kind] || scenes.apple}
-    </svg>
-  );
+  return <SimpleScene kind={kind} />;
 }
 
 export function StoryPicture({ kind, count = 4 }) {
@@ -1350,38 +1271,170 @@ export function SolutionBlock({ solution, onNext }) {
   );
 }
 
-export function StoryTask({ question, shown, phase, showSolution, dispatch }) {
+function StoryFrame({ label, children }) {
+  return (
+    <svg className="story-scene" viewBox="0 0 440 168" role="img" aria-label={label}>
+      <rect x="4" y="4" width="432" height="160" rx="22" fill="#f4fafc" stroke="#d5e3ea" strokeWidth="3" />
+      {children}
+    </svg>
+  );
+}
+
+function MiniCar({ x, y, fill, flip = false }) {
+  const transform = flip ? `translate(${x + 72} ${y}) scale(-1 1)` : `translate(${x} ${y})`;
+  return (
+    <g transform={transform}>
+      <path d="M16 22h36l8 12H12z" fill="#d7f3ff" stroke="#1c2b24" strokeWidth="3" strokeLinejoin="round" />
+      <rect x="6" y="32" width="60" height="16" rx="5" fill={fill} stroke="#1c2b24" strokeWidth="3" />
+      <circle cx="18" cy="50" r="6" fill="#1c2b24" />
+      <circle cx="52" cy="50" r="6" fill="#1c2b24" />
+      <circle cx="18" cy="50" r="2" fill="#fff" />
+      <circle cx="52" cy="50" r="2" fill="#fff" />
+    </g>
+  );
+}
+
+function CarScene({ leaving, arriving }) {
+  const label = leaving
+    ? "Стоянка: часть машин уезжает"
+    : arriving
+      ? "Стоянка: машины заезжают"
+      : "Стоянка с машинами";
+  return (
+    <StoryFrame label={label}>
+      <rect x="16" y="22" width="248" height="126" rx="14" fill="#e6eddf" stroke="#1c2b24" strokeWidth="3" />
+      <path d="M78 22v126M140 22v126M202 22v126" stroke="#fff" strokeWidth="4" />
+      <path d="M16 84h248" stroke="#fff" strokeWidth="4" />
+      <rect x="268" y="78" width="152" height="48" rx="10" fill="#d7e0d4" stroke="#1c2b24" strokeWidth="3" />
+      <path d="M286 94h20M286 112h14" stroke="#fff" strokeWidth="4" strokeLinecap="round" />
+      <MiniCar x={22} y={28} fill="#7eb6e0" />
+      <MiniCar x={146} y={28} fill="#f0b14a" />
+      {leaving ? (
+        <>
+          <path d="M92 48h28M98 62h18" stroke="#8ea08c" strokeWidth="3" strokeLinecap="round" strokeDasharray="6 5" />
+          <path d="M214 112h24M208 126h18" stroke="#8ea08c" strokeWidth="3" strokeLinecap="round" strokeDasharray="6 5" />
+          <MiniCar x={286} y={80} fill="#e15b49" />
+          <MiniCar x={348} y={80} fill="#3c9a48" />
+          <path d="M272 96h12M268 110h14" stroke="#1c2b24" strokeWidth="3" strokeLinecap="round" />
+          <path d="M412 90l16 12-16 12" fill="none" stroke="#e07a1f" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" />
+        </>
+      ) : arriving ? (
+        <>
+          <path d="M92 112h24" stroke="#8ea08c" strokeWidth="3" strokeLinecap="round" strokeDasharray="6 5" />
+          <MiniCar x={300} y={80} fill="#e15b49" flip />
+          <path d="M392 96h14M388 110h16" stroke="#1c2b24" strokeWidth="3" strokeLinecap="round" />
+          <path d="M262 90l-14 12 14 12" fill="none" stroke="#e07a1f" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" />
+        </>
+      ) : (
+        <>
+          <MiniCar x={84} y={92} fill="#e15b49" />
+          <MiniCar x={208} y={92} fill="#3c9a48" />
+        </>
+      )}
+    </StoryFrame>
+  );
+}
+
+function PeopleScene() {
+  const person = (x, h, fill, head) => (
+    <g key={x}>
+      <circle cx={x} cy={118 - h} r={head} fill="#f6c14b" stroke="#1c2b24" strokeWidth="3" />
+      <path d={`M${x - 16} 148c2-18 8-24 16-24s14 6 16 24`} fill={fill} stroke="#1c2b24" strokeWidth="3" strokeLinejoin="round" />
+    </g>
+  );
+  return (
+    <StoryFrame label="Семья: ребёнок, брат постарше и мама">
+      <path d="M24 150h392" stroke="#1c2b24" strokeWidth="3" strokeLinecap="round" />
+      {person(110, 36, "#7eb6e0", 12)}
+      {person(210, 58, "#3c9a48", 14)}
+      {person(320, 86, "#f3a6c8", 16)}
+    </StoryFrame>
+  );
+}
+
+function SimpleScene({ kind, leaving, arriving }) {
+  const label = {
+    bird: "Птицы",
+    apple: "Яблоки",
+    candy: "Конфеты",
+    bus: "Автобус",
+    book: "Книги",
+    balloon: "Воздушные шарики",
+    cone: "Шишки",
+    duck: "Утки",
+    bun: "Булочки",
+    coin: "Монеты",
+    stamp: "Марки",
+    butterfly: "Бабочки",
+    flower: "Цветы",
+    tomato: "Помидоры",
+    tree: "Деревья",
+    fish: "Рыбки",
+    pear: "Груши",
+    box: "Коробки",
+    berry: "Ягоды",
+    pencil: "Карандаши",
+    cloth: "Ткань",
+    ball: "Мячи",
+  }[kind] || "Предметы из задачи";
+  const action = leaving ? "часть предметов уносят" : arriving ? "добавляются предметы" : "предметы из условия";
+  return (
+    <div className={`scene-art story-frame-simple ${leaving ? "is-leaving" : ""} ${arriving ? "is-arriving" : ""}`} role="img" aria-label={`${label}: ${action}`}>
+      <div className="story-frame-items">
+        {[0, 1, 2].map((item) => <StoryGlyph key={item} kind={kind} />)}
+      </div>
+      {leaving || arriving ? (
+        <span className={`story-motion ${leaving ? "is-leaving" : "is-arriving"}`} aria-hidden="true">
+          <svg viewBox="0 0 64 32"><path d="M4 16h50M42 5l12 11-12 11" /></svg>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+export function StoryScene({ kind, mode }) {
+  const leaving = mode === "leave2" || mode === "remove" || mode === "leave" || mode === "less";
+  const arriving = mode === "join" || mode === "join3" || mode === "more";
+  if (kind === "car") return <CarScene leaving={leaving} arriving={arriving} />;
+  if (kind === "people") return <PeopleScene />;
+  return <SimpleScene kind={kind} leaving={leaving} arriving={arriving} />;
+}
+
+export function StoryTask({ question, shown, phase, showSolution, dispatch, embedSolution = true, full = false, toolDock = null }) {
   const scene = question.scene || {};
   const [open, setOpen] = useState(Boolean(question.inlineScheme));
   const solved = phase === "reveal" || showSolution ? String(scene.result ?? question.answer) : "";
   const steps = showSolution && question.solution ? question.solution : null;
   useEffect(() => setOpen(Boolean(question.inlineScheme)), [question.answer, question.prompt, question.inlineScheme]);
   useEffect(() => {
+    if (full) return;
     if ((phase === "reveal" || showSolution) && question.scheme !== false) setOpen(true);
-  }, [phase, showSolution, question.answer, question.prompt, question.scheme]);
-  const pictureOn = !open && phase !== "reveal";
+  }, [full, phase, showSolution, question.answer, question.prompt, question.scheme]);
+  const pictureOn = full ? !open : !open && phase !== "reveal";
+  const tools = (
+    <div className="story-tools">
+      {question.scheme !== false ? <button type="button" className="btn secondary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>Схема</button> : null}
+    </div>
+  );
   return (
     <div className="story-task is-beside">
       <div className="story-copy">
         <p className="prompt">{question.prompt}</p>
-        <div className="story-tools">
-          <button type="button" className="btn secondary is-hidden" onClick={() => say(question.prompt)}>Прослушать задачу</button>
-          {question.scheme !== false ? <button type="button" className="btn secondary" aria-expanded={open} onClick={() => setOpen((value) => !value)}>Схема</button> : null}
-          <button type="button" className="btn secondary" onClick={() => dispatch?.({ type: "explain" })}>Показать решение</button>
-        </div>
+        <button type="button" className="btn secondary is-hidden" onClick={() => say(question.prompt)}>Прослушать задачу</button>
+        {toolDock ? createPortal(tools, toolDock) : null}
         <div className="eq">
           <span className="lead">Ответ</span>
           <span className={`blank ${phase === "flash" ? "is-bad" : ""} ${phase === "reveal" ? "is-show" : ""}`}>{shown || "\u00a0"}</span>
           {question.unit && (shown || phase === "reveal") ? <span className="num">{question.unit}</span> : null}
         </div>
-        {steps ? <SolutionBlock solution={steps} onNext={dispatch ? () => dispatch({ type: "next" }) : null} /> : null}
+        {embedSolution !== false && steps ? <SolutionBlock solution={steps} onNext={dispatch ? () => dispatch({ type: "next" }) : null} /> : null}
       </div>
       <div className="story-side">
         {open ? (
           <div className="story-scheme">
             <StoryScheme scene={scene} solved={solved} />
           </div>
-        ) : pictureOn ? <SceneArt kind={scene.picture} /> : null}
+        ) : pictureOn ? <StoryScene kind={scene.picture} mode={scene.mode} /> : null}
       </div>
     </div>
   );

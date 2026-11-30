@@ -36,7 +36,7 @@ function Blank({ value, phase, active = false, label = "Поле ответа" }
   );
 }
 
-function QuestionViewConnected({ state, dispatch }) {
+function QuestionViewConnected({ state, dispatch, full = false, toolDock = null }) {
   const { question, phase, flashValue, tried } = state;
   if (question.type === "compare") {
     return (
@@ -114,7 +114,7 @@ function QuestionViewConnected({ state, dispatch }) {
   }
 
   if (question.scene && ["count", "pairs", "row", "ordinal", "domino", "ticks", "prefix-pick", "clock", "clocks", "digits", "dots", "figrow", "drop", "enough", "same", "angle", "lines", "signs", "stack", "spot", "inside", "splits", "story", "path", "measures", "bars"].includes(question.scene.kind) && question.type === "choice") {
-    return <ChoiceScene question={question} phase={phase} dispatch={dispatch} tried={tried} showSolution={state.showSolution} />;
+    return <ChoiceScene question={question} phase={phase} dispatch={dispatch} tried={tried} showSolution={state.showSolution} toolDock={toolDock} />;
   }
   if (question.scene?.kind === "matrix") return <MatrixTask question={question} phase={phase} dispatch={dispatch} tried={tried} />;
   if (question.scene?.kind === "row-pick") return <RowPick question={question} phase={phase} dispatch={dispatch} tried={tried} />;
@@ -348,7 +348,7 @@ function choiceClass(phase, selected, correct) {
     .join(" ");
 }
 
-export function NumericQuestion({ state, dispatch }) {
+export function NumericQuestion({ state, dispatch, full = false, toolDock = null }) {
   const { question, phase, flashValue, input } = state;
   const shown = phase === "reveal" ? question.answer : phase === "flash" ? flashValue : input;
   if (question.entry && ["split", "remain", "equation", "clock", "measures"].includes(question.scene?.kind)) {
@@ -395,7 +395,7 @@ export function NumericQuestion({ state, dispatch }) {
   if (question.scene?.kind === "cubes-add" || question.scene?.kind === "cubes-sub") {
     return <CubeEquation scene={question.scene} shown={shown} phase={phase} />;
   }
-  if (question.scene?.kind === "story") return <StoryTask question={question} shown={shown} phase={phase} showSolution={state.showSolution} dispatch={dispatch} />;
+  if (question.scene?.kind === "story") return <StoryTask question={question} shown={shown} phase={phase} showSolution={state.showSolution} dispatch={dispatch} embedSolution={false} full={full} toolDock={toolDock} />;
   if (question.scene && ["line", "rect", "compound", "poly-sides", "radius"].includes(question.scene.kind)) {
     return <MeasureTask question={question} shown={shown} phase={phase} />;
   }
@@ -501,7 +501,18 @@ function formatAnswerTime(ms) {
   return `${text} с`;
 }
 
+function useFullscreenFlag() {
+  const [full, setFull] = useState(() => document.fullscreenElement === document.documentElement);
+  useEffect(() => {
+    const sync = () => setFull(document.fullscreenElement === document.documentElement);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+  return full;
+}
+
 function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
+  const full = useFullscreenFlag();
   const { topic } = located;
   const [state, rawDispatch] = useReducer(
     (current, action) => reduceSession(current, action, topic, ops),
@@ -515,6 +526,11 @@ function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   const [record, setRecord] = useState(null);
   const heard = useRef(null);
+  const stageRef = useRef(null);
+  const sizerRef = useRef(null);
+  const fitRef = useRef(null);
+  const slotRef = useRef(null);
+  const [toolDock, setToolDock] = useState(null);
   const questionRef = useRef(state.question);
   questionRef.current = state.question;
   const dropGame = state.question.scene?.kind === "drop";
@@ -537,7 +553,7 @@ function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
       const id = window.setTimeout(() => dispatch({ type: "tick-flash" }), 450);
       return () => window.clearTimeout(id);
     }
-    if (state.phase === "reveal" && !state.question.manualNext) {
+    if (state.phase === "reveal" && !state.question.manualNext && !state.manualNext) {
       const id = window.setTimeout(() => dispatch({ type: "tick-reveal", now: Date.now() }), 2500);
       return () => window.clearTimeout(id);
     }
@@ -589,6 +605,7 @@ function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
         return;
       }
       if (event.key === "Escape") {
+        if (document.fullscreenElement) return;
         dispatch({ type: "clear" });
         return;
       }
@@ -600,6 +617,176 @@ function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    const frame = stageRef.current;
+    const sizer = sizerRef.current;
+    const fitEl = fitRef.current;
+    if (!frame || !sizer || !fitEl) return undefined;
+    let frameId = 0;
+    let busy = false;
+    const fit = () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const on = document.fullscreenElement === document.documentElement;
+        if (!on || frame.clientWidth < 8 || frame.clientHeight < 8 || frame.querySelector(".drop-game") || frame.querySelector(".story-task, .op-choice")) {
+          fitEl.style.transform = "";
+          fitEl.style.width = "";
+          fitEl.style.height = "";
+          fitEl.style.position = "";
+          fitEl.style.maxWidth = "";
+          fitEl.style.maxHeight = "";
+          sizer.style.width = "";
+          sizer.style.height = "";
+          const task = frame.querySelector(".story-task");
+          const promptEl = task?.querySelector(".prompt");
+          const answerEl = task?.querySelector(".eq");
+          if (!on && promptEl) {
+            promptEl.style.fontSize = "";
+            if (answerEl) answerEl.style.fontSize = "";
+            delete task.dataset.fitted;
+          }
+          if (on && task) {
+            const prompt = task.querySelector(".prompt");
+            const answer = task.querySelector(".eq");
+            if (prompt) {
+              const storyFits = () => {
+                const frameBox = frame.getBoundingClientRect();
+                const promptBox = prompt.getBoundingClientRect();
+                const answerBox = answer?.getBoundingClientRect();
+                const bottom = answerBox ? answerBox.bottom : promptBox.bottom;
+                const separated = !answerBox || answerBox.top + 1 >= promptBox.bottom;
+                return promptBox.top >= frameBox.top - 0.5
+                  && bottom <= frameBox.bottom + 0.5
+                  && separated
+                  && prompt.scrollHeight <= prompt.clientHeight + 1;
+              };
+              if (task.dataset.fitted !== prompt.textContent) {
+                prompt.style.fontSize = "";
+                if (answer) answer.style.fontSize = "";
+                task.dataset.fitted = prompt.textContent;
+              }
+              if (!storyFits()) {
+                for (let size = 18; size >= 11; size -= 1) {
+                  prompt.style.fontSize = `${size}px`;
+                  if (answer) answer.style.fontSize = `${Math.max(16, size + 5)}px`;
+                  if (storyFits()) break;
+                }
+              }
+            }
+          }
+          return;
+        }
+        const before = `${frame.clientWidth}x${frame.clientHeight}`;
+        const frameStyle = getComputedStyle(frame);
+        const availW = Math.max(1, frame.clientWidth - parseFloat(frameStyle.paddingLeft) - parseFloat(frameStyle.paddingRight));
+        const availH = Math.max(1, frame.clientHeight - parseFloat(frameStyle.paddingTop) - parseFloat(frameStyle.paddingBottom));
+        sizer.style.width = "auto";
+        sizer.style.height = "auto";
+        fitEl.style.position = "absolute";
+        fitEl.style.transform = "none";
+        fitEl.style.maxWidth = "none";
+        fitEl.style.maxHeight = "none";
+        fitEl.style.width = "max-content";
+        fitEl.style.height = "max-content";
+        const base = fitEl.getBoundingClientRect();
+        let neededW = Math.max(1, Math.ceil(fitEl.scrollWidth));
+        let neededH = Math.max(1, Math.ceil(fitEl.scrollHeight));
+        for (const el of fitEl.querySelectorAll("*")) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 1 || rect.height < 1) continue;
+          neededW = Math.max(neededW, Math.ceil(rect.right - base.left));
+          neededH = Math.max(neededH, Math.ceil(rect.bottom - base.top));
+        }
+        fitEl.style.width = `${neededW}px`;
+        fitEl.style.height = "max-content";
+        neededH = Math.max(neededH, Math.ceil(fitEl.scrollHeight));
+        fitEl.style.position = "";
+        const scale = Math.min(1, (availW - 4) / neededW, (availH - 4) / neededH);
+        const safe = Number.isFinite(scale) && scale > 0 ? scale : 1;
+        fitEl.style.width = `${neededW}px`;
+        fitEl.style.height = `${neededH}px`;
+        fitEl.style.transform = safe < 0.995 ? `scale(${safe})` : "";
+        sizer.style.width = `${Math.max(1, Math.floor(neededW * safe))}px`;
+        sizer.style.height = `${Math.max(1, Math.floor(neededH * safe))}px`;
+        if (`${frame.clientWidth}x${frame.clientHeight}` !== before) {
+          window.requestAnimationFrame(fit);
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    const schedule = () => {
+      window.cancelAnimationFrame(frameId);
+      frameId = window.requestAnimationFrame(fit);
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(frame);
+    observer.observe(fitEl);
+    document.addEventListener("fullscreenchange", schedule);
+    document.fonts?.ready?.then(schedule);
+    schedule();
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      observer.disconnect();
+      document.removeEventListener("fullscreenchange", schedule);
+    };
+  }, [state.question, state.phase, state.showSolution, state.badPaint]);
+
+  useEffect(() => {
+    const slot = slotRef.current;
+    if (!slot) return undefined;
+    let frameId = 0;
+    const fit = () => {
+      const target = slot.querySelector(".worked-fit");
+      if (!target) return;
+      target.classList.remove("is-cols");
+      target.style.transform = "";
+      target.style.width = "";
+      const on = document.fullscreenElement === document.documentElement;
+      if (!on || !target.childElementCount) return;
+      const overflows = () => {
+        const slotBox = slot.getBoundingClientRect();
+        let bottom = slotBox.top;
+        for (const el of target.querySelectorAll(".solution-title, .solution li, .place-board")) {
+          bottom = Math.max(bottom, el.getBoundingClientRect().bottom);
+        }
+        return bottom > slotBox.bottom + 0.6;
+      };
+      if (!overflows()) return;
+      target.classList.add("is-cols");
+      if (!overflows()) return;
+      let scale = 1;
+      target.style.transformOrigin = "top left";
+      for (let pass = 0; pass < 4; pass += 1) {
+        const slotBox = slot.getBoundingClientRect();
+        let bottom = slotBox.top;
+        for (const el of target.querySelectorAll(".solution-title, .solution li, .place-board")) {
+          bottom = Math.max(bottom, el.getBoundingClientRect().bottom);
+        }
+        const contentH = bottom - slotBox.top;
+        if (contentH <= slotBox.height + 0.6) break;
+        scale *= (slotBox.height - 1) / contentH;
+        target.style.width = `${100 / scale}%`;
+        target.style.transform = `scale(${scale})`;
+      }
+    };
+    const schedule = () => {
+      window.cancelAnimationFrame(frameId);
+      frameId = window.requestAnimationFrame(fit);
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(slot);
+    document.addEventListener("fullscreenchange", schedule);
+    document.fonts?.ready?.then(schedule);
+    schedule();
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      observer.disconnect();
+      document.removeEventListener("fullscreenchange", schedule);
+    };
+  }, [state.question, state.phase, state.showSolution]);
 
   const story = state.question.scene?.kind === "story";
   useEffect(() => {
@@ -615,8 +802,22 @@ function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
   const exampleLeft = state.clock ? state.clock.exampleDeadline - state.now : 0;
   const runLeft = state.clock ? state.clock.runDeadline - state.now : 0;
 
+  const showRule = Boolean(state.question.rule);
+  const showHelp = Boolean(state.question.help);
+  const showSolutionBtn = Boolean(state.question.solution && !state.question.revealExplains);
+  const showCheck = Boolean(state.question.check && state.phase === "answer");
+  const showNext = Boolean(state.manualNext && state.phase === "reveal");
+  const showSkip = !state.question.hideSkip;
+  const showStaticHint = !state.question.hideHint;
+  const showActionRow = showStaticHint || showRule || showHelp || showCheck || showNext || showSolutionBtn || showSkip;
+  const staticHint = numeric
+    ? "Используйте цифры на клавиатуре. Пробел — посмотреть ответ."
+    : state.question.type === "compare"
+      ? "Выберите знак сравнения с помощью кнопок."
+      : "Выберите ответ. Пробел — посмотреть ответ.";
+
   return (
-    <>
+    <div className="trainer-run">
       <div className="trainer-top">
         <Link className="back" to={`/${gradeId}`}>
           К списку
@@ -711,7 +912,9 @@ function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
             {dropGame ? null : <div className="runbar" aria-hidden="true">
               <span style={{ width: `${state.clock ? exampleBarPercent(state.clock, state.now) : (doneCount / RUN_LENGTH) * 100}%` }} />
             </div>}
-            <div className="stage">
+            <div className="stage" ref={stageRef}>
+              <div className="stage-sizer" ref={sizerRef}>
+              <div className="stage-fit" ref={fitRef}>
               {state.question.type === "paint" ? (
                 <PaintBoard question={state.question} phase={state.phase} dispatch={dispatch} badPaint={state.badPaint} />
               ) : state.question.type === "build" ? (
@@ -739,37 +942,55 @@ function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
               ) : state.question.type === "commit" ? (
                 <CommitTask question={state.question} state={state} dispatch={dispatch} />
               ) : numeric ? (
-                <NumericQuestion state={state} dispatch={dispatch} />
+                <NumericQuestion state={state} dispatch={dispatch} full={full} toolDock={toolDock} />
               ) : (
-                <QuestionViewConnected state={state} dispatch={dispatch} />
+                <QuestionViewConnected state={state} dispatch={dispatch} full={full} toolDock={toolDock} />
               )}
+              </div>
+              </div>
             </div>
 
-            {state.question.scene?.kind !== "story" && (state.showSolution || (state.phase === "reveal" && state.question.revealExplains)) ? <Worked question={state.question} /> : null}
-            {state.hintText ? <p className="hint">{state.hintText}</p> : null}
+            {state.hintText ? <p className="hint hint-pop">{state.hintText}</p> : null}
 
             <p className={`status status-${state.status?.kind || "idle"}`} role="status" aria-live="polite">
               {state.status?.text || "\u00a0"}
             </p>
 
-            {!state.question.hideHint || state.question.rule || state.question.help || (state.question.check && state.phase === "answer") || (state.question.solution && state.question.scene?.kind !== "story") || !state.question.hideSkip ? <div className="hint-row">
-              {state.question.hideHint ? null : <p className="hint">
-                {numeric
-                  ? "Используйте цифры на клавиатуре. Пробел — посмотреть ответ."
-                  : state.question.type === "compare"
-                    ? "Выберите знак сравнения с помощью кнопок."
-                    : "Выберите ответ. Пробел — посмотреть ответ."}
-              </p>}
-              {state.question.rule ? <button type="button" className="text-btn" onClick={() => dispatch({ type: "hint", kind: "rule" })}>ПРАВИЛО</button> : null}
-              {state.question.help ? <button type="button" className="text-btn" onClick={() => dispatch({ type: "hint", kind: "help" })}>ПОМОЩЬ</button> : null}
-              {state.question.solution && state.question.scene?.kind !== "story" && !state.question.revealExplains ? <button type="button" className="text-btn" onClick={() => dispatch({ type: "explain" })}>Показать решение</button> : null}
-              {state.question.check && state.phase === "answer" ? <button type="button" className="btn secondary" onClick={() => dispatch({ type: "commit" })}>ПРОВЕРИТЬ</button> : null}
-              {state.question.hideSkip ? null : (
-                <button type="button" className="text-btn" onClick={() => dispatch({ type: "reveal" })}>
-                  {state.question.revealLabel || state.question.skipLabel || "Не знаю"}
-                </button>
-              )}
-            </div> : null}
+            <div className={`hint-row${showActionRow ? "" : " is-spare"}`}>
+              <p className={`hint${showStaticHint ? "" : " is-empty"}`}>
+                {state.hintText ? <span className="hint-live">{state.hintText}</span> : null}
+                {showStaticHint ? <span className="hint-static">{staticHint}</span> : null}
+              </p>
+              <div className="action-slot">
+                {showRule ? <button type="button" className="text-btn" onClick={() => dispatch({ type: "hint", kind: "rule" })}>ПРАВИЛО</button> : null}
+              </div>
+              <div className="action-slot">
+                {showHelp ? <button type="button" className="text-btn" onClick={() => dispatch({ type: "hint", kind: "help" })}>ПОМОЩЬ</button> : null}
+              </div>
+              <div className="action-slot">
+                {showSolutionBtn ? <button type="button" className="text-btn" onClick={() => dispatch({ type: "explain", close: document.fullscreenElement === document.documentElement && state.showSolution })}>Показать решение</button> : null}
+              </div>
+              <div className="action-slot">
+                {showCheck ? <button type="button" className="btn secondary" onClick={() => dispatch({ type: "commit" })}>ПРОВЕРИТЬ</button> : null}
+              </div>
+              <div className="action-slot">
+                {showNext ? <button type="button" className="btn secondary" onClick={() => dispatch({ type: "next" })}>ДАЛЕЕ</button> : null}
+              </div>
+              <div className="action-slot story-dock" ref={(node) => setToolDock((current) => (current === node ? current : node))} />
+              <div className="action-slot">
+                {showSkip ? (
+                  <button type="button" className="text-btn" onClick={() => dispatch({ type: "reveal" })}>
+                    {state.question.revealLabel || state.question.skipLabel || "Не знаю"}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="worked-slot" ref={slotRef}>
+              <div className="worked-fit">
+                {state.showSolution || (state.phase === "reveal" && state.question.revealExplains) ? <Worked question={state.question} /> : null}
+              </div>
+            </div>
 
             {showKeys ? (
               <Keypad
@@ -824,10 +1045,12 @@ function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
               <small>+{state.stats.multiplier} за верный ответ</small>
             </div>}
           </aside>
+          <div className="keypad-hole" aria-hidden="true" />
         </div>
       )}
 
-      <div className="tools">
+      <div className={`trainer-foot${state.phase === "done" ? " is-results" : ""}`}>
+      {state.phase !== "done" ? <div className="tools">
         <button
           type="button"
           className={sound ? "secondary on" : "secondary"}
@@ -839,20 +1062,22 @@ function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
         >
           {sound ? "Звук включён" : "Звук выключен"}
         </button>
-        {keypadNeeded && !narrow ? (
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              const next = !keypadOn;
-              setKeypadOn(next);
-              setKeypadPreferred(next);
-            }}
-          >
-            {keypadOn ? "Скрыть клавиатуру" : "Показать клавиатуру"}
-          </button>
-        ) : null}
-      </div>
+        <span className="keypad-toggle">
+          {keypadNeeded && !narrow ? (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                const next = !keypadOn;
+                setKeypadOn(next);
+                setKeypadPreferred(next);
+              }}
+            >
+              {keypadOn ? "Скрыть клавиатуру" : "Показать клавиатуру"}
+            </button>
+          ) : null}
+        </span>
+      </div> : null}
 
       <nav className="neighbors">
         {neighbors.prev ? (
@@ -872,7 +1097,8 @@ function Run({ located, gradeId, ops, clock, onAgain, onRetune }) {
           <span />
         )}
       </nav>
-    </>
+      </div>
+    </div>
   );
 }
 
@@ -1000,7 +1226,7 @@ export default function Trainer() {
 
   if (!located) {
     return (
-      <main className="page">
+      <main className="page trainer-page">
         <h1>Такого тренажёра нет</h1>
         <Link className="primary inline" to={Number.isInteger(gradeId) && gradeId >= 1 && gradeId <= 4 ? `/${gradeId}` : "/2"}>
           К списку

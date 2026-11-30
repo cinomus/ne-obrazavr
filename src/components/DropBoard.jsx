@@ -216,6 +216,7 @@ export function DropBoard() {
 
     function onKey(event) {
       const key = event.key;
+      if (key === "Escape" && document.fullscreenElement) return;
       const handled = /^\d$/.test(key) || key === "Backspace" || key === "Delete" || key === "Escape" || key === "-" || key === "−" || key === " " || key === "Spacebar";
       if (!handled) return;
       event.preventDefault();

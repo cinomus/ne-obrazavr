@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Scene } from "./Scene";
-import { SceneArt, SolutionBlock, StoryScheme, StorySchemeButton } from "./LiveBoards";
+import { SceneArt, StoryScheme, StorySchemeButton } from "./LiveBoards";
 
 function BareChoices({ question, phase, dispatch, tried }) {
   return (
@@ -46,7 +47,7 @@ function Pips({ count, bare = false }) {
   );
 }
 
-function OpChoice({ question, phase, dispatch, tried, showSolution }) {
+function OpChoice({ question, phase, dispatch, tried, showSolution, toolDock }) {
   const scene = question.scene;
   const [scheme, setScheme] = useState(false);
   useEffect(() => setScheme(false), [question.prompt, question.answer]);
@@ -72,21 +73,43 @@ function OpChoice({ question, phase, dispatch, tried, showSolution }) {
               </button>
             ))}
           </div>
-          <button type="button" className="btn secondary op-scheme" aria-expanded={scheme} onClick={() => setScheme((value) => !value)}>Схема</button>
-          <button type="button" className="btn secondary op-help" aria-label="Показать решение" onClick={() => dispatch({ type: "explain" })}>?</button>
+          {toolDock ? createPortal(<button type="button" className="btn secondary op-scheme" aria-expanded={scheme} onClick={() => setScheme((value) => !value)}>Схема</button>, toolDock) : null}
         </div>
       </div>
       <div className="op-art">
         {scheme ? <StoryScheme scene={scene} solved={solved} /> : <SceneArt kind={scene.picture} />}
       </div>
-      {showSolution ? <SolutionBlock solution={question.solution} onNext={() => dispatch({ type: "next" })} /> : null}
     </div>
   );
 }
 
-export function ChoiceScene({ question, phase, dispatch, tried, showSolution = false }) {
+function AngleScene({ scene }) {
+  const points = scene.points || [
+    { label: scene.names?.[0] || "K", x: 190, y: 130 },
+    { label: scene.names?.[1] || "B", x: 30, y: 130 },
+    { label: scene.names?.[2] || "M", x: 30, y: 24 },
+  ];
+  const center = points.reduce((sum, point) => ({ x: sum.x + point.x / points.length, y: sum.y + point.y / points.length }), { x: 0, y: 0 });
+  return (
+    <svg viewBox="0 0 220 160" className="angle-board" role="img" aria-label="Треугольник">
+      <polygon points={points.map((point) => `${point.x},${point.y}`).join(" ")} fill="#e7f4ea" stroke="#1c2b24" strokeWidth="4" />
+      {points.map((point) => {
+        const dx = point.x - center.x;
+        const dy = point.y - center.y;
+        const length = Math.hypot(dx, dy) || 1;
+        return (
+          <text key={point.label} x={point.x + (dx / length) * 16} y={point.y + (dy / length) * 16 + 5} textAnchor="middle" fontSize="16" fontWeight="700">
+            {point.label}
+          </text>
+        );
+      })}
+    </svg>
+  );
+}
+
+export function ChoiceScene({ question, phase, dispatch, tried, showSolution = false, toolDock = null }) {
   const scene = question.scene;
-  if (scene?.beside) return <OpChoice question={question} phase={phase} dispatch={dispatch} tried={tried} showSolution={showSolution} />;
+  if (scene?.beside) return <OpChoice question={question} phase={phase} dispatch={dispatch} tried={tried} showSolution={showSolution} toolDock={toolDock} />;
   return (
     <div className="choice-scene">
       {scene.kind === "story" ? <SceneArt kind={scene.picture} /> : null}
@@ -94,11 +117,9 @@ export function ChoiceScene({ question, phase, dispatch, tried, showSolution = f
       {question.prompt && scene.kind !== "hear" ? <p className="prompt">{question.prompt}</p> : null}
       {scene.kind === "story" ? (
         <>
-          <StorySchemeButton scene={scene} solved={phase === "reveal" || showSolution} />
-          <button type="button" className="btn secondary" onClick={() => dispatch({ type: "explain" })}>Показать решение</button>
+          <StorySchemeButton scene={scene} solved={phase === "reveal" || showSolution} toolDock={toolDock} />
         </>
       ) : null}
-      {scene.kind === "story" && showSolution ? <SolutionBlock solution={question.solution} onNext={() => dispatch({ type: "next" })} /> : null}
       {scene.kind === "count" || scene.kind === "pairs" ? <Scene scene={{ kind: "count", count: scene.count, glyph: scene.glyph || "apple" }} /> : null}
       {scene.kind === "row" ? <Scene scene={scene} /> : null}
       {scene.kind === "ordinal" ? (
@@ -231,14 +252,7 @@ export function ChoiceScene({ question, phase, dispatch, tried, showSolution = f
           <Scene scene={{ kind: "count", count: scene.right, glyph: scene.rightGlyph || "star" }} />
         </div>
       ) : null}
-      {scene.kind === "angle" ? (
-        <svg viewBox="0 0 220 160" className="angle-board" role="img" aria-label="треугольник">
-          <polygon points="30,130 190,130 30,24" fill="#e7f4ea" stroke="#1c2b24" strokeWidth="4" />
-          <text x="18" y="148" fontSize="16" fontWeight="700">{scene.names?.[1] || "B"}</text>
-          <text x="184" y="148" fontSize="16" fontWeight="700">{scene.names?.[0] || "K"}</text>
-          <text x="18" y="20" fontSize="16" fontWeight="700">{scene.names?.[2] || "M"}</text>
-        </svg>
-      ) : null}
+      {scene.kind === "angle" ? <AngleScene scene={scene} /> : null}
       {scene.kind === "stack" ? (
         <div className="stack-scene" role="img" aria-label="выше и ниже">
           <span>{scene.top}</span>
@@ -346,13 +360,17 @@ export function SortBoard({ question, phase, dispatch, tried }) {
 
 export function OpsBoard({ question, phase, dispatch, showSolution = false }) {
   const [picked, setPicked] = useState([]);
-  useEffect(() => setPicked([]), [question.answer]);
+  useEffect(() => setPicked([]), [question]);
+  useEffect(() => {
+    if (phase === "flash") setPicked([]);
+  }, [phase]);
   const ops = question.scene.tokens.map((token, index) => ({ token, index })).filter((item) => ["+", "−", "×", "÷", "·", ":"].includes(item.token));
   const order = (question.answer || "").split("|");
   const showRanks = phase === "reveal" || showSolution;
   function take(index) {
-    if (phase !== "answer" || picked.includes(String(index))) return;
-    const next = [...picked, String(index)];
+    if (phase !== "answer") return;
+    const id = String(index);
+    const next = picked.includes(id) ? picked.filter((item) => item !== id) : [...picked, id];
     setPicked(next);
     if (next.length === ops.length) dispatch({ type: "select-check", ids: next });
   }
@@ -363,11 +381,19 @@ export function OpsBoard({ question, phase, dispatch, showSolution = false }) {
         {question.scene.tokens.map((token, index) => {
           const op = ["+", "−", "×", "÷", "·", ":"].includes(token);
           if (!op) return <span key={index} className="num">{token}</span>;
-          const rank = order.indexOf(String(index));
+          const selected = picked.includes(String(index));
+          const rank = showRanks ? order.indexOf(String(index)) : picked.indexOf(String(index));
           return (
             <span key={index} className="op-slot">
-              {showRanks && rank >= 0 ? <span className="op-rank">{rank + 1}</span> : null}
-              <button type="button" className={`op-btn ${picked.includes(String(index)) ? "is-on" : ""}`} disabled={phase !== "answer"} onClick={() => take(index)}>
+              {rank >= 0 ? <span className="op-rank">{rank + 1}</span> : null}
+              <button
+                type="button"
+                className={`op-btn ${selected ? "is-on" : ""}`}
+                disabled={phase !== "answer"}
+                aria-pressed={selected}
+                aria-label={`${token}: ${selected ? `шаг ${picked.indexOf(String(index)) + 1}, повторное нажатие отменяет выбор` : "выбрать действие"}`}
+                onClick={() => take(index)}
+              >
                 {token}
               </button>
             </span>

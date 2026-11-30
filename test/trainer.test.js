@@ -4,7 +4,7 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as esbuild from "esbuild";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { everyTopic, GRADES } from "../src/curriculum.js";
 import { LIVE_CARDS } from "./live-cards.js";
 import { assertQuestion, evalTokens, exampleKey, questionKey } from "../src/question.js";
@@ -53,20 +53,25 @@ function digitsToType(state) {
   return entryDigits(state.question);
 }
 
+function settleChecked(state, topic, ops) {
+  if (state.phase !== "reveal") return state;
+  return reduceSession(state, { type: state.question.manualNext || state.manualNext ? "next" : "tick-reveal" }, topic, ops);
+}
+
 function submit(state, topic, ops, value) {
   if (state.phase === "flash") state = reduceSession(state, { type: "tick-flash" }, topic, ops);
   if (state.question.type === "paint") {
     const cells = value === state.question.answer ? state.question.needed : [[99, 99]];
-    return reduceSession(state, { type: "paint-check", cells }, topic, ops);
+    return settleChecked(reduceSession(state, { type: "paint-check", cells }, topic, ops), topic, ops);
   }
   if (state.question.type === "build") {
     const source = value === state.question.answer ? value : "0+0";
     const [blue, orange] = source.split("+").map(Number);
-    return reduceSession(state, { type: "build-check", blue: blue || 0, orange: orange || 0 }, topic, ops);
+    return settleChecked(reduceSession(state, { type: "build-check", blue: blue || 0, orange: orange || 0 }, topic, ops), topic, ops);
   }
   if (state.question.type === "select") {
     const ids = value === state.question.answer ? state.question.answer.split("|").filter(Boolean) : ["miss"];
-    return reduceSession(state, { type: "select-check", ids }, topic, ops);
+    return settleChecked(reduceSession(state, { type: "select-check", ids }, topic, ops), topic, ops);
   }
   if (state.question.type === "commit") {
     let next = state;
@@ -74,7 +79,7 @@ function submit(state, topic, ops, value) {
       if (!/^\d$/.test(digit)) break;
       next = reduceSession(next, { type: "digit", digit }, topic, ops);
     }
-    return reduceSession(next, { type: "commit" }, topic, ops);
+    return settleChecked(reduceSession(next, { type: "commit" }, topic, ops), topic, ops);
   }
   if (state.question.type === "number" || state.question.type === "column" || state.question.type === "steps") {
     let next = state;
@@ -84,8 +89,9 @@ function submit(state, topic, ops, value) {
       if (next.stats.wrong > before) break;
     }
     if (next.phase === "reveal") next = reduceSession(next, { type: "tick-reveal" }, topic, ops);
-    if (state.question.check && next.phase === "answer") {
-      next = reduceSession(next, { type: "commit" }, topic, ops);
+    if (state.question.check) {
+      if (next.phase === "answer") next = reduceSession(next, { type: "commit" }, topic, ops);
+      next = settleChecked(next, topic, ops);
     }
     return next;
   }
@@ -158,7 +164,7 @@ test("каждая тема даёт верный пример, а неверн�
         assert.notEqual(questionKey(retried.question), questionKey(state.question));
         const solved = submit(retried, topic, ops, digitsToType(retried));
         assert.equal(solved.stats.firstCorrect, 1);
-        assert.match(solved.status?.text || "", /Верно/);
+        assert.equal(solved.status, null, "статус прошлого примера не должен показываться на новом");
       } catch (error) {
         failures.push(`${item.grade} ${topic.title} / ответ: ${error.message}`);
         break;
@@ -263,15 +269,87 @@ function freshState(topic, question) {
   return { ...initSession(topic), question, input: "", phase: "answer", showSolution: false };
 }
 
+test("прямой угол меняет пропорции и ориентацию треугольника, сохраняя верный ответ", () => {
+  const topic = topicNamed(2, "Прямой угол");
+  const shapes = new Set();
+  const orientations = new Set();
+  const answerPositions = new Set();
+  let apexTop = false;
+  for (let sample = 0; sample < 80; sample += 1) {
+    const question = topic.make();
+    assertQuestion(question);
+    const [horizontal, right, vertical] = question.scene.points;
+    assert.equal(right.label, question.answer);
+    const first = { x: horizontal.x - right.x, y: horizontal.y - right.y };
+    const second = { x: vertical.x - right.x, y: vertical.y - right.y };
+    assert.ok(Math.abs(first.x * second.x + first.y * second.y) < 1e-9);
+    assert.ok(Math.abs(first.x * second.y - first.y * second.x) > 0);
+    if (question.scene.apexTop) {
+      apexTop = true;
+      assert.equal(horizontal.y, vertical.y);
+      assert.ok(horizontal.y > right.y);
+      const hypotenuse = Math.hypot(horizontal.x - vertical.x, horizontal.y - vertical.y);
+      assert.ok(hypotenuse > Math.hypot(first.x, first.y));
+      assert.ok(hypotenuse > Math.hypot(second.x, second.y));
+    }
+    shapes.add(question.scene.points.map((point) => `${point.x}:${point.y}`).join("|"));
+    orientations.add(`${Math.sign(first.x)}:${Math.sign(second.y)}`);
+    answerPositions.add(question.choices.indexOf(question.answer));
+  }
+  assert.ok(shapes.size > 20, `получено только ${shapes.size} вариантов`);
+  assert.equal(orientations.size, 4);
+  assert.ok(apexTop, "нет варианта с прямым углом сверху и гипотенузой снизу");
+  assert.deepEqual([...answerPositions].sort(), [0, 1, 2]);
+});
+
+test("порядок со скобками меняет обе стороны и оба действия, а решение совпадает с выражением", () => {
+  const topic = topicNamed(2, "Порядок действий со скобками: сложение и вычитание");
+  const forms = new Set();
+  for (let sample = 0; sample < 80; sample += 1) {
+    const question = topic.make();
+    assertQuestion(question);
+    const tokens = question.scene.tokens;
+    const expected = String(evalTokens(tokens));
+    assert.equal(question.solution.answerLine, `Ответ: ${expected}.`);
+    const checked = reduceSession(freshState(topic, question), { type: "select-check", ids: question.answer.split("|") }, topic);
+    assert.equal(checked.phase, "reveal");
+    assert.equal(checked.status?.text, "Верно!");
+    forms.add(tokens.join(" ").replace(/\d+/g, "n"));
+  }
+  assert.deepEqual([...forms].sort(), [
+    "( n + n ) − n",
+    "( n − n ) + n",
+    "n + ( n − n )",
+    "n − ( n + n )",
+  ]);
+});
+
+test("«Проверить» показывает верный ответ на том же примере перед переходом", () => {
+  const topic = topicNamed(2, "Примеры в три действия на сложение и вычитание");
+  const state = initSession(topic);
+  let filled = state;
+  for (const digit of state.question.answer) filled = reduceSession(filled, { type: "digit", digit }, topic);
+  const checked = reduceSession(filled, { type: "commit" }, topic);
+  assert.equal(checked.phase, "reveal");
+  assert.equal(checked.manualNext, true);
+  assert.equal(checked.status?.text, "Верно!");
+  assert.equal(questionKey(checked.question), questionKey(state.question));
+  assert.equal(checked.input, state.question.answer);
+  const next = reduceSession(checked, { type: "next" }, topic);
+  assert.equal(next.status, null);
+  assert.notEqual(questionKey(next.question), questionKey(state.question));
+});
+
 let numericQuestion;
 async function NumericQuestion() {
   if (!numericQuestion) {
+    const root = fileURLToPath(new URL("..", import.meta.url));
     const outfile = new URL("../node_modules/.cache/ne-obrazavr-trainer-view.mjs", import.meta.url);
     esbuild.buildSync({
-      absWorkingDir: new URL("..", import.meta.url).pathname,
+      absWorkingDir: root,
       stdin: {
         contents: `export { NumericQuestion } from "./src/components/Trainer.jsx";`,
-        resolveDir: new URL("..", import.meta.url).pathname,
+        resolveDir: root,
         loader: "js",
       },
       bundle: true,
@@ -279,10 +357,10 @@ async function NumericQuestion() {
       platform: "node",
       jsx: "automatic",
       external: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"],
-      outfile: outfile.pathname,
+      outfile: "node_modules/.cache/ne-obrazavr-trainer-view.mjs",
       logLevel: "silent",
     });
-    numericQuestion = (await import(pathToFileURL(outfile.pathname).href)).NumericQuestion;
+    numericQuestion = (await import(outfile.href)).NumericQuestion;
   }
   return numericQuestion;
 }
@@ -327,12 +405,14 @@ test("«Показать решение» называет числа, дейс�
   assert.equal(explained.phase, "answer");
   assert.equal(explained.showSolution, true);
   assert.equal(explained.input, "");
-  const solution = draw(View, explained);
+  const task = draw(View, explained);
+  assert.equal(task.includes("solution-answer"), false, "решение не должно оставаться внутри карточки задания");
   const { top, a } = question.scene;
+  const solution = [...question.solution.steps, question.solution.answerLine].join("\n");
   assert.match(solution, new RegExp(`Было ${top}, осталось ${a}`));
   assert.match(solution, /вычитаем/);
   assert.match(solution, new RegExp(`${top} − ${a} = ${question.answer}`));
-  assert.match(solution, new RegExp(`<li class="solution-answer"><strong>Ответ: ${question.answer}[^<]*</strong></li>`));
+  assert.match(solution, new RegExp(`Ответ: ${question.answer}`));
   assert.match(readFileSync(new URL("../src/styles.css", import.meta.url), "utf8"), /\.solution li\.solution-answer\s*\{[^}]*font-weight:\s*800/);
   const revealed = reduceSession(start, { type: "reveal" }, topic);
   assert.equal(revealed.phase, "reveal");

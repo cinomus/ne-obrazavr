@@ -2441,13 +2441,36 @@ function mulMeasures() {
 
 function rightAngle() {
   const names = shuffle(["K", "B", "M"]);
+  const apexTop = Math.random() < 0.35;
+  let points;
+  if (apexTop) {
+    const left = ri(45, 80);
+    const right = ri(45, 80);
+    const height = Math.sqrt(left * right);
+    points = [
+      { label: names[0], x: 110 - left, y: 30 + height },
+      { label: names[1], x: 110, y: 30 },
+      { label: names[2], x: 110 + right, y: 30 + height },
+    ];
+  } else {
+    const width = ri(70, 140);
+    const height = ri(55, 105);
+    const sx = pick([-1, 1]);
+    const sy = pick([-1, 1]);
+    const right = { x: 110 - (sx * width) / 2, y: 80 - (sy * height) / 2 };
+    points = [
+      { label: names[0], x: right.x + sx * width, y: right.y },
+      { label: names[1], ...right },
+      { label: names[2], x: right.x, y: right.y + sy * height },
+    ];
+  }
   return {
     type: "choice",
     prompt: "Нажмите на прямой угол треугольника",
     answer: names[1],
-    choices: names,
+    choices: shuffle(names),
     solution: { steps: ["Прямой угол проверяют угольником: его стороны совпадают со сторонами угла.", `Угол ${names[1]} прямой: ${names[1]} = 90°.`], answerLine: `Ответ: угол ${names[1]}.` },
-    scene: { kind: "angle", names, seed: ri(1, 99999) },
+    scene: { kind: "angle", names, points, apexTop },
   };
 }
 
@@ -2967,10 +2990,29 @@ function opsOrder(tokens, order) {
 }
 
 function addSubBrackets() {
-  const a = ri(2, 20);
+  const kind = ri(1, 4);
+  if (kind === 1) {
+    const a = ri(2, 20);
+    const b = ri(1, 12);
+    const c = ri(1, a + b);
+    return opsOrder(["(", String(a), "+", String(b), ")", "−", String(c)], [2, 5]);
+  }
+  if (kind === 2) {
+    const c = ri(1, 12);
+    const b = ri(c, c + 15);
+    const a = ri(1, 20);
+    return opsOrder([String(a), "+", "(", String(b), "−", String(c), ")"], [4, 1]);
+  }
+  if (kind === 3) {
+    const a = ri(2, 20);
+    const b = ri(1, a);
+    const c = ri(1, 20);
+    return opsOrder(["(", String(a), "−", String(b), ")", "+", String(c)], [2, 5]);
+  }
   const b = ri(1, 12);
-  const c = ri(1, 20);
-  return opsOrder(["(", String(a), "+", String(b), ")", "−", String(c)], [2, 5]);
+  const c = ri(1, 12);
+  const a = ri(b + c, b + c + 20);
+  return opsOrder([String(a), "−", "(", String(b), "+", String(c), ")"], [4, 1]);
 }
 
 function threeActionsAdd() {
